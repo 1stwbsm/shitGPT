@@ -8,6 +8,9 @@ A tiny GPT trained on a wonderful dataset. Coherence is optional.
 - **Tokens:** raw UTF-8 bytes (vocab 256 + `<|endoftext|>`), so emoji and Cyrillic just work.
 - **Runs in:** a Qt desktop app backed by a dependency-free C engine, or Ollama.
 
+**Don't want to train?** Grab the weights from the
+[v1.0 release](https://github.com/1stwbsm/shitGPT/releases/tag/v1.0) and put them in `models/`.
+
 ## Layout
 
 ```
