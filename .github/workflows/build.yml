@@ -72,13 +72,21 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $flags = '--release','--no-translations','--no-system-d3d-compiler','--no-opengl-sw','--compiler-runtime'
+          # Leave out what a plain Widgets app doesn't use (DirectX shader compilers,
+          # software OpenGL, TLS/network plugins) and the vc_redist installer: the
+          # MSVC runtime DLLs are copied next to the exe instead, so nothing needs installing.
+          $flags = '--release','--no-translations','--no-system-d3d-compiler','--no-system-dxc-compiler',
+                   '--no-opengl-sw','--skip-plugin-types','tls,networkinformation,generic'
+          $crt = Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll"
+          if (-not $crt) { Write-Error "MSVC runtime DLLs not found under $env:VCToolsRedistDir"; exit 1 }
           foreach ($v in @(@{dir='shitGPT'; exe='shitGPT.exe'}, @{dir='shitGPT-Portable'; exe='shitGPT Portable.exe'})) {
             $d = "dist/$($v.dir)"
             New-Item -ItemType Directory -Force $d | Out-Null
             Copy-Item "build/$($v.exe)" $d
             windeployqt @flags "$d/$($v.exe)"
             if (-not $?) { exit 1 }
+            $crt | Copy-Item -Destination $d
+            Get-ChildItem -Recurse $d | Select-Object -ExpandProperty FullName
           }
           Copy-Item build/shitgpt-cli.exe dist/shitGPT/
           Compress-Archive -Path dist/shitGPT -DestinationPath "shitGPT-${{ matrix.platform }}.zip"
