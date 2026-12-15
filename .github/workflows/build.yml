@@ -12,7 +12,7 @@ on:
 
 env:
   MODEL_RELEASE: v1.0   # release whose shitgpt.bin gets embedded
-  QT_VERSION: "6.8.*"
+  QT_VERSION: "6.10.*"  # 6.8 links the AGL framework, which current macOS SDKs no longer ship
 
 jobs:
   build:
