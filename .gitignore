@@ -1,0 +1,12 @@
+# Python
+.venv/
+__pycache__/
+
+# Generated training data (rebuild with training/prepare.py)
+data/*.bin
+
+# Trained weights and logs (rebuild with training/train.py + export/)
+models/
+
+# C/Qt build output
+app/build/

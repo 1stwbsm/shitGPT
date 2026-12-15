@@ -1,0 +1,11 @@
+FROM ../models/shitgpt.gguf
+
+# Raw text completion: no chat template, the model just keeps going from your prompt.
+TEMPLATE "{{ .Prompt }}"
+
+PARAMETER num_ctx 256
+PARAMETER temperature 0.9
+PARAMETER top_k 50
+PARAMETER num_predict 400
+PARAMETER repeat_penalty 1.0
+PARAMETER stop "<|endoftext|>"
