@@ -76,7 +76,7 @@ jobs:
           # software OpenGL, TLS/network plugins) and the vc_redist installer: the
           # MSVC runtime DLLs are copied next to the exe instead, so nothing needs installing.
           $flags = '--release','--no-translations','--no-system-d3d-compiler','--no-system-dxc-compiler',
-                   '--no-opengl-sw','--skip-plugin-types','tls,networkinformation,generic'
+                   '--no-opengl-sw','--no-compiler-runtime','--skip-plugin-types','tls,networkinformation,generic'
           $crt = Get-ChildItem "$env:VCToolsRedistDir\x64\Microsoft.VC*.CRT\*.dll"
           if (-not $crt) { Write-Error "MSVC runtime DLLs not found under $env:VCToolsRedistDir"; exit 1 }
           foreach ($v in @(@{dir='shitGPT'; exe='shitGPT.exe'}, @{dir='shitGPT-Portable'; exe='shitGPT Portable.exe'})) {
