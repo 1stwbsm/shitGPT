@@ -31,53 +31,49 @@ sg_info sg_get_info(const sg_model *m) { return m->info; }
 
 /* ---------- loading ---------- */
 
-sg_model *sg_load(const char *path, char *err, size_t errlen) {
-    FILE *f = fopen(path, "rb");
-    if (!f) { snprintf(err, errlen, "cannot open %s", path); return NULL; }
+#define SG_HEADER_BYTES 28
 
-    char magic[4];
+sg_model *sg_load_memory(const void *data, size_t size, char *err, size_t errlen) {
+    const unsigned char *bytes = data;
     uint32_t hdr[6];
-    if (fread(magic, 1, 4, f) != 4 || memcmp(magic, "SGPT", 4) || fread(hdr, 4, 6, f) != 6) {
+    if (size < SG_HEADER_BYTES || memcmp(bytes, "SGPT", 4)) {
         snprintf(err, errlen, "not a shitGPT .bin file (bad header)");
-        fclose(f); return NULL;
+        return NULL;
     }
-    if (hdr[0] != 1) { snprintf(err, errlen, "unsupported file version %u", hdr[0]); fclose(f); return NULL; }
+    memcpy(hdr, bytes + 4, sizeof hdr); /* format is little-endian, as are all targets */
+    if (hdr[0] != 1) { snprintf(err, errlen, "unsupported file version %u", (unsigned)hdr[0]); return NULL; }
 
     sg_info in = {(int)hdr[1], (int)hdr[2], (int)hdr[3], (int)hdr[4], (int)hdr[5], 0};
     if (in.vocab != 257 || in.ctx < 1 || in.n_layer < 1 || in.n_head < 1 || in.d < 1 ||
         in.d % in.n_head || in.d > 16384 || in.ctx > 65536 || in.n_layer > 256) {
         snprintf(err, errlen, "implausible model shape (vocab %d ctx %d layers %d heads %d d %d)",
                  in.vocab, in.ctx, in.n_layer, in.n_head, in.d);
-        fclose(f); return NULL;
+        return NULL;
     }
 
-    long d = in.d;
-    long per_layer = 2 * d + 3 * d * d + 3 * d + d * d + d + 2 * d + 4 * d * d + 4 * d + 4 * d * d + d;
-    long total = (long)in.vocab * d + (long)in.ctx * d + in.n_layer * per_layer + 2 * d;
-    in.n_params = total;
-
-    fseek(f, 0, SEEK_END);
-    long fsize = ftell(f);
-    long expect = 28 + total * 4;
-    if (fsize != expect) {
-        snprintf(err, errlen, "file is %ld bytes, expected %ld for this shape (truncated or wrong format?)", fsize, expect);
-        fclose(f); return NULL;
+    /* 64-bit sizes throughout: `long` is 32 bits on Windows. */
+    int64_t d = in.d;
+    int64_t per_layer = 2 * d + 3 * d * d + 3 * d + d * d + d + 2 * d + 4 * d * d + 4 * d + 4 * d * d + d;
+    int64_t total = (int64_t)in.vocab * d + (int64_t)in.ctx * d + in.n_layer * per_layer + 2 * d;
+    in.n_params = (long long)total;
+    int64_t expect = SG_HEADER_BYTES + total * 4;
+    if ((int64_t)size != expect) {
+        snprintf(err, errlen, "file is %lld bytes, expected %lld for this shape (truncated or wrong format?)",
+                 (long long)size, (long long)expect);
+        return NULL;
     }
-    fseek(f, 28, SEEK_SET);
 
     sg_model *m = calloc(1, sizeof *m);
+    if (!m) { snprintf(err, errlen, "out of memory"); return NULL; }
     m->info = in;
-    m->weights = malloc(total * sizeof(float));
-    if (!m->weights || fread(m->weights, sizeof(float), total, f) != (size_t)total) {
-        snprintf(err, errlen, "failed to read weights");
-        fclose(f); sg_free(m); return NULL;
-    }
-    fclose(f);
+    m->weights = malloc((size_t)total * sizeof(float));
+    if (!m->weights) { snprintf(err, errlen, "out of memory"); sg_free(m); return NULL; }
+    memcpy(m->weights, bytes + SG_HEADER_BYTES, (size_t)total * sizeof(float));
 
     const float *w = m->weights;
 #define TAKE(n) (w += (n), w - (n))
-    m->tok = TAKE((long)in.vocab * d);
-    m->pos = TAKE((long)in.ctx * d);
+    m->tok = TAKE((int64_t)in.vocab * d);
+    m->pos = TAKE((int64_t)in.ctx * d);
     m->layers = calloc(in.n_layer, sizeof(layer_t));
     for (int l = 0; l < in.n_layer; l++) {
         layer_t *L = &m->layers[l];
@@ -104,7 +100,28 @@ sg_model *sg_load(const char *path, char *err, size_t errlen) {
     size_t cache = (size_t)in.n_layer * in.ctx * d;
     m->kcache = malloc(cache * sizeof(float));
     m->vcache = malloc(cache * sizeof(float));
-    if (!m->kcache || !m->vcache) { snprintf(err, errlen, "out of memory"); sg_free(m); return NULL; }
+    if (!m->layers || !m->kcache || !m->vcache) { snprintf(err, errlen, "out of memory"); sg_free(m); return NULL; }
+    return m;
+}
+
+sg_model *sg_load(const char *path, char *err, size_t errlen) {
+    FILE *f = fopen(path, "rb");
+    if (!f) { snprintf(err, errlen, "cannot open %s", path); return NULL; }
+    /* Models are tens of MB; read in chunks so this needs no 64-bit ftell. */
+    size_t cap = 1 << 20, len = 0, got;
+    unsigned char *buf = malloc(cap);
+    while (buf && (got = fread(buf + len, 1, cap - len, f)) > 0) {
+        len += got;
+        if (len == cap) {
+            unsigned char *nb = realloc(buf, cap *= 2);
+            if (!nb) { free(buf); buf = NULL; }
+            buf = nb;
+        }
+    }
+    fclose(f);
+    if (!buf) { snprintf(err, errlen, "out of memory reading %s", path); return NULL; }
+    sg_model *m = sg_load_memory(buf, len, err, errlen);
+    free(buf);
     return m;
 }
 

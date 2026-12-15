@@ -29,9 +29,9 @@ int main(int argc, char **argv) {
     if (argc > 5) p.seed = atoll(argv[5]);
 
     struct timespec a, b;
-    clock_gettime(CLOCK_MONOTONIC, &a);
+    timespec_get(&a, TIME_UTC);
     int n = sg_generate(m, argv[2], strlen(argv[2]), &p, put, NULL);
-    clock_gettime(CLOCK_MONOTONIC, &b);
+    timespec_get(&b, TIME_UTC);
     double s = (b.tv_sec - a.tv_sec) + (b.tv_nsec - a.tv_nsec) / 1e9;
     fprintf(stderr, "\n[%d tokens, %.0f tok/s]\n", n, n / s);
     sg_free(m);

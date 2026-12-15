@@ -1,0 +1,133 @@
+# Builds the desktop app for Windows and macOS, in two flavours:
+#   shitGPT          - drop in any .bin model
+#   shitGPT Portable - the model from MODEL_RELEASE compiled into the program
+# Manual runs upload the zips as workflow artifacts; pushing a v* tag also
+# publishes them (plus shitgpt.bin) as a GitHub release for that tag.
+name: build
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+env:
+  MODEL_RELEASE: v1.0   # release whose shitgpt.bin gets embedded
+  QT_VERSION: "6.8.*"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            platform: windows-x64
+          - os: macos-latest
+            platform: macos-universal
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: ${{ env.QT_VERSION }}
+          arch: ${{ runner.os == 'Windows' && 'win64_msvc2022_64' || '' }}
+          cache: true
+
+      - name: MSVC environment
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Ninja
+        run: pip install ninja
+
+      - name: Download model
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release download "$MODEL_RELEASE" --pattern shitgpt.bin --dir models
+
+      - name: Configure
+        run: |
+          extra=()
+          if [ "$RUNNER_OS" = macOS ]; then
+            extra+=(-DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=12.0)
+          fi
+          cmake -S app -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DSHITGPT_EMBED_MODEL="$PWD/models/shitgpt.bin" "${extra[@]}"
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Smoke test engine
+        run: |
+          out=$(./build/shitgpt-cli models/shitgpt.bin "BREAKING NEWS:" 60 0)
+          echo "$out"
+          [ ${#out} -ge 40 ]
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $flags = '--release','--no-translations','--no-system-d3d-compiler','--no-opengl-sw','--compiler-runtime'
+          foreach ($v in @(@{dir='shitGPT'; exe='shitGPT.exe'}, @{dir='shitGPT-Portable'; exe='shitGPT Portable.exe'})) {
+            $d = "dist/$($v.dir)"
+            New-Item -ItemType Directory -Force $d | Out-Null
+            Copy-Item "build/$($v.exe)" $d
+            windeployqt @flags "$d/$($v.exe)"
+            if (-not $?) { exit 1 }
+          }
+          Copy-Item build/shitgpt-cli.exe dist/shitGPT/
+          Compress-Archive -Path dist/shitGPT -DestinationPath "shitGPT-${{ matrix.platform }}.zip"
+          Compress-Archive -Path dist/shitGPT-Portable -DestinationPath "shitGPT-Portable-${{ matrix.platform }}.zip"
+
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          for app in "shitGPT" "shitGPT Portable"; do
+            macdeployqt "build/$app.app"
+            codesign --force --deep --sign - "build/$app.app"   # ad-hoc; no Apple developer ID
+          done
+          cp build/shitgpt-cli "build/shitGPT.app/Contents/MacOS/"
+          ditto -c -k --keepParent "build/shitGPT.app" "shitGPT-${{ matrix.platform }}.zip"
+          ditto -c -k --keepParent "build/shitGPT Portable.app" "shitGPT-Portable-${{ matrix.platform }}.zip"
+          lipo -info "build/shitGPT.app/Contents/MacOS/shitGPT"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: shitGPT-${{ matrix.platform }}
+          path: "*.zip"
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          merge-multiple: true
+      - run: gh release download "$MODEL_RELEASE" --pattern shitgpt.bin
+      - name: Publish
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "shitGPT $TAG" --notes-file - <<'NOTES'
+          Desktop app for Windows and macOS.
+
+          - **shitGPT-Portable-…zip**: the model is built in. Unzip and run, nothing else needed.
+          - **shitGPT-…zip**: the app on its own; drop `shitgpt.bin` (attached here) onto its window.
+
+          The builds are unsigned. On Windows click *More info → Run anyway*; on macOS
+          right-click the app → *Open* the first time (or run `xattr -dr com.apple.quarantine "shitGPT.app"`).
+          NOTES
+          fi
+          gh release upload "$TAG" *.zip shitgpt.bin --clobber

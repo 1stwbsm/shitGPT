@@ -8,8 +8,18 @@ A tiny GPT trained on a wonderful dataset. Coherence is optional.
 - **Tokens:** raw UTF-8 bytes (vocab 256 + `<|endoftext|>`), so emoji and Cyrillic just work.
 - **Runs in:** a Qt desktop app backed by a dependency-free C engine, or Ollama.
 
-**Don't want to train?** Grab the weights from the
-[v1.0 release](https://github.com/1stwbsm/shitGPT/releases/tag/v1.0) and put them in `models/`.
+## Download
+
+Windows and macOS builds are on the [Releases page](https://github.com/1stwbsm/shitGPT/releases/latest):
+
+- **shitGPT Portable**: the model is built into the program. Unzip, run, type, hit Run.
+- **shitGPT**: the app on its own; drop a `.bin` model (e.g. `shitgpt.bin` from the release) onto it.
+
+The builds are unsigned: on Windows click *More info → Run anyway*; on macOS right-click
+the app → *Open* the first time.
+
+**Don't want to train?** The weights (`.bin`, `.gguf`, `.pt`) are in the
+[v1.0 release](https://github.com/1stwbsm/shitGPT/releases/tag/v1.0); put them in `models/`.
 
 ## Layout
 
@@ -39,13 +49,18 @@ megabytes of `BOMBBOMBBOMB` drown out everything else) and skips `Place1.txt` (R
 ```sh
 sudo apt install qt6-base-dev cmake ninja-build   # Debian/Ubuntu
 .venv/bin/python export/export_bin.py             # -> models/shitgpt.bin
-cmake -S app -B app/build -G Ninja && cmake --build app/build
+cmake -S app -B app/build -G Ninja -DSHITGPT_NATIVE=ON && cmake --build app/build
 app/build/shitgpt-gui models/shitgpt.bin
 ```
 
+Add `-DSHITGPT_EMBED_MODEL=$PWD/models/shitgpt.bin` to also build `shitgpt-portable`, with
+that model compiled in. `SHITGPT_NATIVE` tunes for your CPU; leave it off for binaries you
+hand to other people. Release builds for Windows/macOS come from
+`.github/workflows/build.yml` (push a `v*` tag, or run it by hand for test builds).
+
 Drop a `.bin` onto the window (or Browse), set temperature / top-k / top-p / repeat
 penalty / max length / seed, type a prompt, hit **Run** (Ctrl+Enter). Esc stops.
-Runs on the CPU at ~450 bytes/s and matches PyTorch's greedy output byte-for-byte.
+Runs on the CPU at ~350–500 bytes/s and matches PyTorch's greedy output byte-for-byte.
 
 Terminal version: `app/build/shitgpt-cli models/shitgpt.bin "prompt" [max_bytes] [temperature] [seed]`
 

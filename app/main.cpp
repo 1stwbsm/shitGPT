@@ -31,10 +31,20 @@
 
 #include "shitgpt.h"
 
+// The portable build compiles models/shitgpt.bin in as a Qt resource at this path.
+static const QString kBuiltinModel = QStringLiteral(":/shitgpt.bin");
+#ifdef SHITGPT_EMBEDDED_MODEL
+static const QString kAppTitle = QStringLiteral("shitGPT Portable");
+static const QString kSettingsName = QStringLiteral("shitGPT Portable");
+#else
+static const QString kAppTitle = QStringLiteral("shitGPT");
+static const QString kSettingsName = QStringLiteral("shitGPT");
+#endif
+
 class MainWindow : public QMainWindow {
 public:
     MainWindow() {
-        setWindowTitle("shitGPT");
+        setWindowTitle(kAppTitle);
         setAcceptDrops(true);
         resize(1000, 700);
 
@@ -190,12 +200,21 @@ private:
             dropLabel->setText("Drop a shitGPT <b>.bin</b> model here, or click Browse");
     }
 
-    QString lastDir() const { return modelPath.isEmpty() ? QString() : QFileInfo(modelPath).absolutePath(); }
+    QString lastDir() const {
+        return modelPath.isEmpty() || modelPath == kBuiltinModel ? QString() : QFileInfo(modelPath).absolutePath();
+    }
 
     void loadModel(const QString &path) {
         if (busy) return;
+        // Read through Qt (handles Unicode paths on Windows and the built-in ":/" resource).
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly)) {
+            QMessageBox::warning(this, "Couldn't load model", QString("%1\n\n%2").arg(path, f.errorString()));
+            return;
+        }
+        QByteArray bytes = f.readAll();
         char err[512];
-        sg_model *m = sg_load(QFile::encodeName(path).constData(), err, sizeof err);
+        sg_model *m = sg_load_memory(bytes.constData(), (size_t)bytes.size(), err, sizeof err);
         if (!m) {
             QMessageBox::warning(this, "Couldn't load model", QString("%1\n\n%2").arg(path, QString::fromUtf8(err)));
             return;
@@ -205,11 +224,12 @@ private:
         modelPath = path;
         sg_info in = sg_get_info(m);
         dropLabel->setText(QString("<b>%1</b><br>%2M params · %3 layers · %4 heads · width %5 · context %6 bytes")
-                               .arg(QFileInfo(path).fileName().toHtmlEscaped())
+                               .arg(path == kBuiltinModel ? QString("Built-in model")
+                                                          : QFileInfo(path).fileName().toHtmlEscaped())
                                .arg(in.n_params / 1e6, 0, 'f', 1)
                                .arg(in.n_layer).arg(in.n_head).arg(in.d).arg(in.ctx));
         dropLabel->setToolTip(path);
-        statusBar()->showMessage("Loaded " + path, 5000);
+        if (path != kBuiltinModel) statusBar()->showMessage("Loaded " + path, 5000);
         updateRunEnabled();
     }
 
@@ -301,7 +321,7 @@ private:
     }
 
     void saveSettings() {
-        QSettings s("shitGPT", "shitGPT");
+        QSettings s("shitGPT", kSettingsName);
         s.setValue("model", modelPath);
         s.setValue("prompt", prompt->toPlainText());
         sg_params p = currentParams();
@@ -316,7 +336,7 @@ private:
     }
 
     void restoreSettings() {
-        QSettings s("shitGPT", "shitGPT");
+        QSettings s("shitGPT", kSettingsName);
         sg_params d = sg_default_params(), p = d;
         p.temperature = s.value("temperature", d.temperature).toFloat();
         p.top_k = s.value("top_k", d.top_k).toInt();
@@ -329,15 +349,20 @@ private:
         applyParams(p);
         prompt->setPlainText(s.value("prompt").toString());
         QString last = s.value("model").toString();
-        if (!last.isEmpty() && QFileInfo::exists(last)) loadModel(last);
+#ifdef SHITGPT_EMBEDDED_MODEL
+        // Portable build: the model is compiled in. Reopen a dropped-in one if it's still there.
+        if (last.isEmpty() || last == kBuiltinModel || !QFileInfo::exists(last)) last = kBuiltinModel;
+#endif
+        if (!last.isEmpty() && QFile::exists(last)) loadModel(last);
     }
 };
 
 int main(int argc, char **argv) {
     QApplication app(argc, argv);
-    app.setApplicationName("shitGPT");
+    app.setApplicationName(kAppTitle);
     MainWindow w;
-    if (argc > 1) w.openModel(QString::fromLocal8Bit(argv[1]));  // shitgpt-gui model.bin
+    const QStringList args = QCoreApplication::arguments();  // Unicode-safe on Windows
+    if (args.size() > 1) w.openModel(args[1]);               // shitgpt-gui model.bin
     w.show();
     return app.exec();
 }

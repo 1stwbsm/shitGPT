@@ -15,7 +15,7 @@ typedef struct sg_model sg_model;
 
 typedef struct {
     int vocab, ctx, n_layer, n_head, d;
-    long n_params;
+    long long n_params;
 } sg_info;
 
 typedef struct {
@@ -36,6 +36,8 @@ sg_params sg_default_params(void);
 
 /* Returns NULL on failure and writes a message into err. */
 sg_model *sg_load(const char *path, char *err, size_t errlen);
+/* Same, from a .bin already in memory (the data is copied; the caller keeps ownership). */
+sg_model *sg_load_memory(const void *data, size_t size, char *err, size_t errlen);
 void sg_free(sg_model *m);
 sg_info sg_get_info(const sg_model *m);
 
